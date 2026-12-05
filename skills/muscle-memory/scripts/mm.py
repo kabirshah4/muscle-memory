@@ -845,6 +845,20 @@ def codex_turn(m, state):
     return True
 
 
+# Harness-injected user messages (background task notifications, messages relayed from
+# other sessions, hook feedback) are not prompts. Counting them made keys like 'task-notification-id-…' that
+# demanded a reflex after two background jobs finished. Codex rollouts already skip injected text (codex_turn).
+_REMINDER = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
+_INJECTED = ("<task-notification", "<agent-message", "another claude session sent a message", "[system notification",
+             "stop hook feedback", "stop hook blocking error", "base directory for this skill", "continue where you left off")
+
+
+def human_text(text):
+    """The part of a user message the person actually typed; '' if it is only injected context."""
+    t = _REMINDER.sub("", text or "").strip()
+    return "" if not t or t.lower().startswith(_INJECTED) else t
+
+
 def last_turn(transcript_path, tail_bytes=4_000_000):
     """(prompt text, tool_use blocks) for the latest turn of a Claude Code or Codex transcript."""
     prompt, calls = "", []
@@ -863,11 +877,13 @@ def last_turn(transcript_path, tail_bytes=4_000_000):
         content = (m.get("message") or {}).get("content")
         if m.get("type") == "user" and not m.get("isMeta"):
             if isinstance(content, str):
-                prompt, calls = content, []
+                if human_text(content):  # injected notices keep the current turn going
+                    prompt, calls = human_text(content), []
             elif isinstance(content, list) and not any(
                     isinstance(b, dict) and b.get("type") == "tool_result" for b in content):
-                prompt = " ".join(b.get("text", "") for b in content if isinstance(b, dict))
-                calls = []
+                typed = human_text(" ".join(b.get("text", "") for b in content if isinstance(b, dict)))
+                if typed:
+                    prompt, calls = typed, []
             elif isinstance(content, list):  # drop calls that failed or were denied: they aren't work done
                 failed = {b.get("tool_use_id") for b in content
                           if isinstance(b, dict) and b.get("type") == "tool_result" and b.get("is_error")}

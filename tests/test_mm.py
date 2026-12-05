@@ -625,6 +625,20 @@ class StopHook(Base):
         data = {"transcript_path": self.transcript(prompt, n_calls, extra), "cwd": self.a, "session_id": sid}
         return self.mm("stop-hook", stdin=json.dumps(data), env=env)
 
+    def test_injected_notifications_are_not_prompts(self):
+        # a background-task notice after real work must not become its own task
+        note = "<task-notification> <task-id>bxbs0y2t2</task-id> <output-file>/tmp/x.output</output-file> <status>completed</status>"
+        for _ in range(3):
+            self.assertEqual(self.stop(note, 5).strip(), "")
+            self.assertEqual(self.stop("Another Claude session sent a message: <agent-message> report </agent-message>", 5).strip(), "")
+        self.assertNotIn("task-notification", self.mm("list"))
+        self.assertIn("no tasks recorded", self.mm("list"))
+
+    def test_typed_prompt_after_system_reminder_still_counts(self):
+        p = "<system-reminder>context</system-reminder> set up the database fixtures for tests"
+        self.assertEqual(self.stop(p, 5).strip(), "")
+        self.assertIn("1 one-off task seen once", self.mm("list"))
+
     def test_ignores_small_turns(self):
         self.assertEqual(self.stop("rename a variable", 1).strip(), "")
 
